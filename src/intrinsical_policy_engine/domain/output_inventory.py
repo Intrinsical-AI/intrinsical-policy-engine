@@ -3,6 +3,7 @@
 """Pure ownership checks for selected artifact paths, before any IO begins."""
 
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import PurePosixPath
 
 from intrinsical_policy_engine.domain.snapshot_contract import CONTROL_PATHS, canonical_path
@@ -28,6 +29,10 @@ def require_authored_path(path: str) -> None:
 class OutputInventory:
     files: dict[str, str] = field(default_factory=dict)
     directories: set[str] = field(default_factory=set)
+
+    def empty_directories(self) -> list[str]:
+        parents = {path.rpartition("/")[0] for path in chain(self.files, self.directories)}
+        return sorted(self.directories - parents)
 
     def _parents(self, path: str) -> set[str]:
         return {parent.as_posix() for parent in PurePosixPath(path).parents if str(parent) != "."}

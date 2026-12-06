@@ -18,6 +18,7 @@ from intrinsical_policy_engine.app.cli.main import main
 from intrinsical_policy_engine.app.evidence import EvidenceSnapshot, check_ci, collect_evidence
 from intrinsical_policy_engine.app.use_cases.seal import seal_and_package
 from intrinsical_policy_engine.common.package_integrity import write_checksums
+from intrinsical_policy_engine.domain.exceptions import ContractValidationError
 from intrinsical_policy_engine.domain.services.assess_service import assess_from_bundle
 
 ACTION = "STARTER-CONTROL-REVIEW"
@@ -80,6 +81,31 @@ def plan_for(pack):
     return assess_from_bundle(
         YamlContractsAdapter().compile(str(pack)).bundle, {"flags": ["starter.automated_decision"]}
     )
+
+
+def test_ambiguous_evidence_key_is_rejected_by_pack_and_python_api(pack):
+    update(pack, "law/content/articles.yml", lambda d: d["taxonomy"].append({"id": ACTION}))
+    bundle = YamlContractsAdapter().compile(str(pack)).bundle
+    plan = assess_from_bundle(bundle, {"flags": ["starter.automated_decision"]})
+    assert plan["actions_evidence_map"][ACTION] == ["starter/control-review.md"]
+
+    update(
+        pack,
+        "law/policy/evidence_map.yml",
+        lambda d: d.update({ACTION: [{"path": "unrelated/review.md"}]}),
+    )
+    (problem,) = YamlContractsAdapter().validate_detailed(str(pack))
+    assert problem.code == "AMBIGUOUS-EVIDENCE-KEY"
+    assert problem.severity == "error"
+    assert problem.source == "law/policy/evidence_map.yml"
+    assert problem.field_path == f"evidence_map.{ACTION}"
+    assert "actions.actions[0].id" in problem.msg
+    assert "articles.taxonomy[1].id" in problem.msg
+
+    bundle.evidence_map[ACTION] = bundle.evidence_map[ARTICLE]
+    with pytest.raises(ContractValidationError) as caught:
+        assess_from_bundle(bundle, {"flags": []})
+    assert caught.value.problems[0]["code"] == problem.code
 
 
 def invoke(monkeypatch, *args):

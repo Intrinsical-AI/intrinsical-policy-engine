@@ -5,11 +5,29 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from scripts import check_installed_artifact as acceptance
+
+
+@pytest.mark.parametrize("actual_directory", ["review/empty", "wrong", None])
+def test_sealed_zip_matches_declared_empty_directories(tmp_path, actual_directory):
+    summary = {"export_context": {"empty_directories": ["review/empty"]}}
+    expected = {"_metadata/summary.json": json.dumps(summary).encode()}
+    path = tmp_path / "snapshot.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for filename, data in expected.items():
+            archive.writestr(filename, data)
+        if actual_directory:
+            archive.mkdir(actual_directory)
+    if actual_directory == "review/empty":
+        acceptance.check_zip(path, expected)
+    else:
+        with pytest.raises(acceptance.AcceptanceError, match="ZIP omits or adds"):
+            acceptance.check_zip(path, expected)
 
 
 @pytest.fixture

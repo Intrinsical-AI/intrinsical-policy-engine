@@ -69,7 +69,7 @@ class FilesystemExporter:
         write_json(root / "_metadata" / "actions.json", plan.get("actions_meta", []))
         grouped = split_actions(plan.get("actions_meta", []), pack.backlog_config)
         for split in pack.backlog_config.splits:
-            path = root / "backlogs" / split.filename
+            path = root / split.output_path
             if not path.resolve().is_relative_to(root.resolve()):
                 raise ValueError(f"Unsafe backlog filename: {split.filename}")
             path.parent.mkdir(parents=True, exist_ok=True)

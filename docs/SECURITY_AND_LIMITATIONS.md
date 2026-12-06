@@ -31,6 +31,9 @@ must apply an appropriate publication and retention boundary.
 
 Quality checks inspect content structure and placeholder markers, including
 nested JSON/YAML values and CSV cells. Simple markers match whole words.
+The default `TODO` marker matches uppercase in prose, a standalone line or
+cell in any case, and the case-insensitive prefix `todo:`. Ordinary Spanish
+phrases such as `Todo el equipo` pass this check.
 For JSON/YAML, a top-level field counts toward the default three-field readiness
 threshold only if its tree has a non-null leaf other than blank text or bytes;
 `0` and `false` count, while null-only and empty wrappers do not.

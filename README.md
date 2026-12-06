@@ -44,7 +44,8 @@ uv run --frozen ipe seal \
 printf 'Results: %s\n' "$example_run"
 ```
 
-Expect `ipe 3.0.0`, a valid pack, and the selected action
+This checkout uses the `3.0.0` candidate with pack format 3. Expect the version
+command to print `ipe 3.0.0`, a valid pack from lint, and the selected action
 `STARTER-CONTROL-REVIEW`. Open these files under the printed results directory:
 
 - `assessment/_metadata/summary.json`: selected flags, actions, outcomes, and dates.

@@ -1,4 +1,5 @@
 import hashlib
+import json
 import shutil
 import subprocess
 import tempfile
@@ -97,6 +98,7 @@ def test_quality_does_not_ignore_uppercase_suffixes(tmp_path, name, content):
 
 def test_zip_is_exact_closed_inventory(tmp_path):
     root = make_package(tmp_path / "export")
+    (root / "incidental-empty-folder").mkdir()
     baseline, expected = load_checksums(root)
     target = tmp_path / "delivery.zip"
     result = seal.seal_and_package(root, output_zip=target, sign=False)
@@ -106,6 +108,28 @@ def test_zip_is_exact_closed_inventory(tmp_path):
         assert archive.read(CHECKSUMS_NAME) == baseline
         for name, digest in expected.items():
             assert hashlib.sha256(archive.read(name)).hexdigest() == digest
+
+
+@pytest.mark.parametrize(
+    "context,error",
+    [
+        ([], "Invalid export context"),
+        ({"empty_directories": "review"}, "Invalid empty_directories"),
+        ({"empty_directories": ["review", "review"]}, "Duplicate empty directory"),
+        ({"empty_directories": ["_metadata"]}, "Invalid empty directory"),
+        ({"empty_directories": ["review", 3]}, "Invalid empty_directories"),
+    ],
+)
+def test_invalid_directory_inventory_stops_sealing_before_publication(tmp_path, context, error):
+    root = make_package(tmp_path / "export")
+    summary = root / "_metadata/summary.json"
+    summary.write_text(json.dumps({**json.loads(summary.read_bytes()), "export_context": context}))
+    (root / CHECKSUMS_NAME).unlink()
+    write_checksums(root)
+    target = tmp_path / "package.zip"
+    result = seal.seal_and_package(root, output_zip=target, sign=False)
+    assert not result.success and error in result.errors[0]
+    assert not target.exists()
 
 
 def test_zip_inside_source_is_rejected(tmp_path):

@@ -160,6 +160,11 @@ a failed command without exposing inputs.
 
 ## Signing and recovery
 
+When an export selects empty profile directories, the checksummed summary
+records their leaf paths in `export_context.empty_directories`. Sealing checks
+that each still exists and is empty, then stores it in the ZIP. Existing
+snapshots without this optional field retain their file inventory.
+
 GPG uses the current user's keyring or `GNUPGHOME` and its default signing key.
 The CLI has no signing-key selector. GPG subprocesses have a 30-second timeout,
 and verification never retrieves keys automatically. Recipients must obtain the
@@ -288,6 +293,12 @@ remote results for the intended revision before publication. Product/domain
 owners accept the mock walkthrough and any separate real framework; the
 independent reviewer records findings and disposition. Assign named people to
 these roles before recording acceptance.
+
+The version 2 status and delivery ledgers use a relative JSON `$ref` for each
+remote validation. Follow `latest_remote_ci` for the latest recorded workflow
+result and `latest_candidate_validation` for the candidate with reviewed
+artifact receipts and its recorded release-owner decision. Both resolve to a
+revision in [implementation-status.json](implementation-status.json).
 
 For support, capture the engine and pack versions, candidate/artifact hash,
 operating system and Python version, exact command, expected and observed

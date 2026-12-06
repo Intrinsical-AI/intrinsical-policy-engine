@@ -297,10 +297,13 @@ def check_inventory(root: Path) -> dict[str, bytes]:
 
 
 def check_zip(path: Path, expected: dict[str, bytes]) -> None:
+    summary = json.loads(expected["_metadata/summary.json"])
+    directories = summary.get("export_context", {}).get("empty_directories", [])
+    expected_members = set(expected) | {f"{directory}/" for directory in directories}
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         require(len(names) == len(set(names)), "sealed ZIP has duplicate members")
-        require(set(names) == set(expected), "sealed ZIP omits or adds snapshot files")
+        require(set(names) == expected_members, "sealed ZIP omits or adds snapshot members")
         for name, data in expected.items():
             require(archive.read(name) == data, f"sealed ZIP changed bytes: {name}")
 

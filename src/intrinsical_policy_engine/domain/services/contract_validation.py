@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import PurePosixPath
@@ -64,8 +64,8 @@ class _BundleValidator:
         self.profiles = profiles
         self.problems: list[Problem] = []
         self.flags = {flag.id for flag in bundle.flags.registry}
-        self.actions = {action.id for action in bundle.actions.actions}
-        self.articles = {article.id for article in bundle.articles.taxonomy}
+        self.actions = {action.id: i for i, action in enumerate(bundle.actions.actions)}
+        self.articles = {article.id: i for i, article in enumerate(bundle.articles.taxonomy)}
         self.semantics = bundle.runtime.semantics
 
     def error(self, code: str, where: str, message: str) -> None:
@@ -84,7 +84,7 @@ class _BundleValidator:
                 self.error("DUPLICATE-ID", where, f"duplicate id: {value}")
             seen.add(value)
 
-    def refs(self, values: Iterable[str], known: set[str], where: str, kind: str) -> None:
+    def refs(self, values: Iterable[str], known: Collection[str], where: str, kind: str) -> None:
         for value in values:
             if value not in known:
                 self.error("UNKNOWN-REFERENCE", where, f"unknown {kind}: {value}")
@@ -249,11 +249,21 @@ class _BundleValidator:
                     )
 
     def validate_evidence(self) -> None:
+        known = self.actions.keys() | self.articles.keys()
         for key, requirements in self.bundle.evidence_map.items():
-            self.refs([key], self.actions | self.articles, f"evidence_map.{key}", "article/action")
-            self.unique((requirement.path for requirement in requirements), f"evidence_map.{key}")
+            where = f"evidence_map.{key}"
+            self.refs([key], known, where, "article/action")
+            if key in self.actions and key in self.articles:
+                self.error(
+                    "AMBIGUOUS-EVIDENCE-KEY",
+                    where,
+                    f"{key} identifies both actions.actions[{self.actions[key]}].id and "
+                    f"articles.taxonomy[{self.articles[key]}].id. Give them distinct IDs "
+                    "before using this evidence mapping",
+                )
+            self.unique((requirement.path for requirement in requirements), where)
             for index, requirement in enumerate(requirements):
-                self.path(requirement.path, f"evidence_map.{key}[{index}].path")
+                self.path(requirement.path, f"{where}[{index}].path")
 
     def validate_policies(self) -> None:
         routing = self.bundle.runtime.policies.routing

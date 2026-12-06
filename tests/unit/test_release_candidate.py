@@ -12,6 +12,44 @@ import pytest
 from scripts import release_candidate as candidate
 
 
+def test_release_ledgers_resolve_remote_runs_and_candidate_receipts_by_revision():
+    docs = candidate.ROOT / "docs"
+    status_path = docs / "implementation-status.json"
+    status = json.loads(status_path.read_bytes())
+    plan_path = docs / "delivery-plan.json"
+    records = status["remote_validations_by_revision"]
+    assert all(record["revision"] == revision for revision, record in records.items())
+
+    def candidate_refs(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key == "remote_candidate":
+                    yield child
+                else:
+                    yield from candidate_refs(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from candidate_refs(child)
+
+    def resolve(path, ref):
+        filename, pointer = ref["$ref"].split("#/remote_validations_by_revision/")
+        assert (path.parent / filename if filename else path) == status_path
+        return records[pointer]
+
+    for path in (status_path, plan_path):
+        ledger = json.loads(path.read_bytes())
+        latest = resolve(path, ledger["latest_remote_ci"])
+        assert latest["run"]["id"] == resolve(status_path, status["latest_remote_ci"])["run"]["id"]
+        assert latest["run"]["conclusion"]
+        latest_candidate = resolve(path, ledger["latest_candidate_validation"])
+        assert latest_candidate == resolve(status_path, status["latest_candidate_validation"])
+        for ref in [ledger["latest_candidate_validation"], *candidate_refs(ledger)]:
+            record = resolve(path, ref)
+            assert record["verification"]["sha256"] and record["release_owner_acceptance"]
+        for ref in ledger["remote_validation_history"]:
+            assert resolve(path, ref)["run"]["id"]
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))

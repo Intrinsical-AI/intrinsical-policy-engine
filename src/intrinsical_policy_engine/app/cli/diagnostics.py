@@ -45,10 +45,25 @@ def format_problem(problem: dict) -> str:
     return f"[{problem['code']}] {location}: {problem['message']}"
 
 
+def _ci_hint(message: str) -> str:
+    lines = message.splitlines()
+    hints = []
+    if any(line.startswith("CI-001:") for line in lines):
+        hints.append("Review the blocking outcome, its rule and the assessment input.")
+    if any(
+        line.startswith(("CI-002:", "CI-003:", "Missing evidence", "Explicit --evidence-dir"))
+        for line in lines
+    ):
+        hints.append("Supply completed evidence with --evidence-dir for every required path.")
+    if any(line.startswith("CI-004:") for line in lines):
+        hints.append("Check the selected profiles and their action and article coverage.")
+    return " ".join(hints)
+
+
 def _hint(error: Exception, args: Namespace) -> str:
     message = str(error)
     if isinstance(error, OutputCollisionError):
-        return "Give selected profile nodes distinct paths outside reserved engine namespaces."
+        return "Check the reported output producers and give conflicting files distinct paths."
     if "operational log" in message.lower() or "serialize log event" in message:
         return "Use regular --log-jsonl outside input/output paths; check directory permissions."
     if isinstance(error, DocumentError):
@@ -63,8 +78,8 @@ def _hint(error: Exception, args: Namespace) -> str:
         return "Choose a destination that does not exist; existing outputs are preserved."
     if isinstance(error, FileNotFoundError):
         return "Check the path; relative paths are resolved from the working directory."
-    if "CI-" in message or "Missing evidence" in message:
-        return "Supply completed evidence with --evidence-dir for every required path."
+    if hint := _ci_hint(message):
+        return hint
     if "base_date" in message or "calendar date" in message:
         return "Set --base-date YYYY-MM-DD when the pack uses relative calendar dates."
     if "GPG" in message or "signature" in message:

@@ -10,6 +10,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from intrinsical_policy_engine.adapters.export.base.evidence.task_graph import build_task_items
 from intrinsical_policy_engine.domain.conditions import Condition
 from intrinsical_policy_engine.domain.contract_models import (
     ActionDefinition,
@@ -55,6 +56,25 @@ class CountedQuality(dict[str, str]):
         for item in super().items():
             self.visits += 1
             yield item
+
+
+def test_export_indexes_article_links_without_per_action_membership_scans():
+    class Links(list):
+        def __contains__(self, _action):
+            pytest.fail("the exporter rescanned article links while building an action")
+
+    actions = [f"action{i}" for i in range(100)]
+    overlay = {f"article{i}": Links([action, action]) for i, action in enumerate(actions)}
+    overlay["shared"] = Links(actions)
+    overlay["unassigned"] = None
+    tasks = build_task_items(
+        {
+            "actions": actions,
+            "articles_overlay": overlay,
+            "export_context": {"uid_namespace": "test"},
+        }
+    )
+    assert [task.article_ids for task in tasks] == [[f"article{i}", "shared"] for i in range(100)]
 
 
 def test_exact_flag_attribution_does_not_walk_unrelated_registry_entries():

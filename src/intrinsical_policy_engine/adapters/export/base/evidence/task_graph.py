@@ -9,14 +9,8 @@ import json
 from typing import Any
 
 from intrinsical_policy_engine.adapters.export.base.models.shapes import TaskItem
+from intrinsical_policy_engine.domain.services.article_overlay import articles_by_action
 from intrinsical_policy_engine.domain.services.integrity import compute_plan_hash
-
-
-def _articles_for_action(aid: str, plan: dict[str, Any]) -> list[str]:
-    """Read the canonical union of authored forward and inverse links."""
-    overlay = plan.get("articles_overlay", {}) or {}
-    arts = [str(art) for art, ids in overlay.items() if aid in (ids or [])]
-    return sorted(set(arts))
 
 
 def compute_content_hash(
@@ -81,10 +75,11 @@ def build_task_items(plan: dict[str, Any]) -> list[TaskItem]:
 
     namespace = plan["export_context"]["uid_namespace"]
     metadata = {item["id"]: item for item in plan.get("actions_meta", [])}
+    action_articles = articles_by_action(plan.get("articles_overlay") or {})
 
     for aid in plan.get("actions", []) or []:
         meta = metadata.get(aid, {})
-        arts = _articles_for_action(aid, plan)
+        arts = sorted(action_articles.get(aid, ()))
         first_art = arts[0] if arts else "CTRL-Act"
         title_src = meta.get("title") or aid
         authored_description = meta.get("description")
