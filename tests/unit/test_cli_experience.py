@@ -31,6 +31,77 @@ def records(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
+def test_blocked_assessment_with_complete_evidence_points_to_the_rule(
+    monkeypatch, capsys, tmp_path
+):
+    demo = Path("demos/process-review")
+    assert (
+        invoke(
+            monkeypatch,
+            "export",
+            "--contracts",
+            demo / "pack",
+            "--answers",
+            demo / "inputs/owner-missing.answers.json",
+            "--evidence-dir",
+            demo / "evidence/complete",
+            "--check-ci",
+            "--out",
+            tmp_path / "export",
+        )
+        == 1
+    )
+    error = capsys.readouterr().err
+    assert "CI-001" in error and "blocking outcome" in error
+    assert "Supply completed evidence" not in error
+
+
+@pytest.mark.parametrize(("base", "offset"), [("9999-12-31", 1), ("0001-01-01", -1)])
+def test_template_date_overflow_is_a_controlled_export_error(
+    monkeypatch, capsys, tmp_path, base, offset
+):
+    pack = tmp_path / "pack"
+    shutil.copytree(PACK, pack)
+    (pack / "render/artifacts/core/00_START_HERE.md.j2").write_text(
+        "{{ '" + base + "' | add_days(" + str(offset) + ") }}"
+    )
+    output = tmp_path / "export"
+    assert (
+        invoke(monkeypatch, "export", "--contracts", pack, "--answers", INPUT, "--out", output) == 1
+    )
+    error = capsys.readouterr().err
+    assert "add_days" in error and "9999" in error and "Traceback" not in error
+    assert not output.exists()
+
+
+def test_strict_export_renders_a_partial_with_its_loop_variable(monkeypatch, tmp_path):
+    pack = tmp_path / "pack"
+    shutil.copytree(PACK, pack)
+    (pack / "render/artifacts/core/00_START_HERE.md.j2").write_text(
+        "{% for action in actions_meta %}{% include 'action.j2' %}{% endfor %}"
+    )
+    (pack / "render/action.j2").write_text("{{ action.title }}")
+    output = tmp_path / "export"
+    assert (
+        invoke(
+            monkeypatch,
+            "export",
+            "--contracts",
+            pack,
+            "--answers",
+            INPUT,
+            "--out",
+            output,
+            "--evidence-dir",
+            EVIDENCE,
+            "--check-ci",
+            "--strict",
+        )
+        == 0
+    )
+    assert (output / "00_START_HERE.md").read_text() == "Document a control review"
+
+
 def test_clean_lint_confirms_success_without_polluting_jsonl(monkeypatch, capsys):
     assert invoke(monkeypatch, "lint", "--contracts", PACK, "--strict") == 0
     result = capsys.readouterr()

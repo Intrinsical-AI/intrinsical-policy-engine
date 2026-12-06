@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from intrinsical_policy_engine.adapters.contracts.yaml.yaml_contract_adapter import CompiledPack
+from intrinsical_policy_engine.adapters.export.base.evidence.task_graph import build_task_items
 from intrinsical_policy_engine.adapters.export.base.exporters.base_api_exporter import (
     BaseApiExporter,
 )
 from intrinsical_policy_engine.adapters.export.base.models.export_config import (
+    ApiExportConfig,
     ExportSettings,
-    FilesystemExportConfig,
 )
 from intrinsical_policy_engine.adapters.export.base.models.registry import API_EXPORTERS
 from intrinsical_policy_engine.adapters.export.filesystem.filesystem_exporter import (
@@ -28,9 +29,11 @@ from intrinsical_policy_engine.app.export.artifacts import write_assessment, wri
 from intrinsical_policy_engine.app.export.inventory import plan_outputs
 from intrinsical_policy_engine.app.export.projection import project_plan
 from intrinsical_policy_engine.common.output_safety import fresh_output
-from intrinsical_policy_engine.common.package_integrity import write_checksums
+from intrinsical_policy_engine.common.package_integrity import (
+    verify_empty_directories,
+    write_checksums,
+)
 from intrinsical_policy_engine.domain.bundles.coverage import profile_coverage
-from intrinsical_policy_engine.domain.bundles.models import BundleProfile
 from intrinsical_policy_engine.domain.services.evidence_requirements import (
     missing_evidence_requirements,
 )
@@ -65,21 +68,44 @@ def _validated_evidence(evidence: EvidenceSnapshot, plan: dict[str, Any]) -> Evi
     )
 
 
-def _configured_exporters(
-    targets: list[str],
-    settings: ExportSettings,
-    pack: CompiledPack,
-    profiles: dict[str, BundleProfile],
-    logger: StructuredLogger | None,
-) -> dict[str, FilesystemExporter | BaseApiExporter[Any]]:
-    exporters: dict[str, FilesystemExporter | BaseApiExporter[Any]] = {}
+def _api_exporters(
+    targets: list[str], settings: ExportSettings, logger: StructuredLogger | None
+) -> list[BaseApiExporter[Any]]:
+    exporters: list[BaseApiExporter[Any]] = []
     for target in targets:
         config = settings.for_target(target)
-        if isinstance(config, FilesystemExportConfig):
-            exporters[target] = FilesystemExporter(pack, profiles)
-        else:
-            exporters[target] = API_EXPORTERS[target](config, logger)
+        if isinstance(config, ApiExportConfig):
+            exporters.append(API_EXPORTERS[target](config, logger))
     return exporters
+
+
+def _write_evidence(staging: Path, evidence: EvidenceSnapshot) -> None:
+    missing = list(evidence.problems)
+    write_json(
+        staging / "_metadata" / "evidence_quality.json",
+        {
+            "quality_by_file": evidence.quality,
+            "problems": missing,
+        },
+    )
+    write_json(
+        staging / "_metadata" / "evidence_manifest.json",
+        {
+            "included": sorted(evidence.files),
+            "missing": missing,
+        },
+    )
+    for name, data in evidence.files.items():
+        path = staging / "evidence" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(data)
+    if evidence.files:
+        with zipfile.ZipFile(
+            staging / "evidence.zip", mode="x", compression=zipfile.ZIP_DEFLATED
+        ) as archive:
+            for name, data in sorted(evidence.files.items()):
+                archive.writestr(name, data)
 
 
 def export_plan(
@@ -119,40 +145,25 @@ def export_plan(
         "uid_namespace": settings.uid_namespace or pack.bundle.runtime.semantics.framework_id
     }
     inventory = plan_outputs(pack, profiles, projected, targets, evidence.files)
-    exporters = _configured_exporters(targets, settings, pack, profiles, logger)
+    empty_dirs = inventory.empty_directories()
+    if empty_dirs:
+        projected["export_context"]["empty_directories"] = empty_dirs
+    exporters = _api_exporters(targets, settings, logger)
     with fresh_output(destination) as staging:
         write_assessment(projected, staging)
-        quality = {
-            "quality_by_file": evidence.quality,
-            "problems": list(evidence.problems),
-        }
-        write_json(staging / "_metadata" / "evidence_quality.json", quality)
-        write_json(
-            staging / "_metadata" / "evidence_manifest.json",
-            {"included": sorted(evidence.files), "missing": list(evidence.problems)},
-        )
-        for name, data in evidence.files.items():
-            path = staging / "evidence" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as stream:
-                stream.write(data)
-        if evidence.files:
-            with zipfile.ZipFile(
-                staging / "evidence.zip", mode="x", compression=zipfile.ZIP_DEFLATED
-            ) as archive:
-                for name, data in sorted(evidence.files.items()):
-                    archive.writestr(name, data)
-        # Order makes all local evidence available to every offline payload writer.
-        ordered = [target for target in targets if target == "filesystem"] + [
-            target for target in targets if target != "filesystem"
-        ]
-        for target in ordered:
-            exporters[target].export(projected, staging)
+        _write_evidence(staging, evidence)
+        if "filesystem" in targets:
+            FilesystemExporter(pack, profiles).export(projected, staging)
+        if exporters:
+            items = build_task_items(projected)
+            for exporter in exporters:
+                exporter.export_items(items, staging)
         actual = {
             path.relative_to(staging).as_posix() for path in staging.rglob("*") if path.is_file()
         }
         if actual != set(inventory.files):
             raise ValueError("Export producers did not match the planned output inventory")
+        verify_empty_directories(staging, empty_dirs)
         write_checksums(staging)
         count = sum(path.is_file() for path in staging.rglob("*"))
     return ExportResult(destination, tuple(targets), count)

@@ -42,3 +42,11 @@ def test_markdown_readiness_requires_real_body_and_structure(tmp_path: Path):
 def test_operational_read_errors_are_not_masked_as_quality(tmp_path: Path):
     with pytest.raises(FileNotFoundError):
         QualityEngine().classify_file(tmp_path / "missing.md")
+
+
+@pytest.mark.parametrize("marker", ["todo", "Todo: confirmar", "todo: completar", "TODO confirm"])
+def test_explicit_task_markers_still_block_ready_evidence(marker):
+    evidence = "## Review\n" + "The team verified the recorded decisions. " * 20
+    assert (
+        QualityEngine().classify_bytes(f"{evidence}\n{marker}\n".encode(), ".md") == "placeholder"
+    )

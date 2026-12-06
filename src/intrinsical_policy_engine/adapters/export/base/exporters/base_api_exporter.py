@@ -30,9 +30,9 @@ class BaseApiExporter(ABC, Generic[ApiConfig]):
         self._logger = logger
 
     def export(self, plan: dict[str, Any], out_dir: Path) -> None:
-        self._export_items(build_task_items(plan), out_dir)
+        self.export_items(build_task_items(plan), out_dir)
 
-    def _export_items(self, items: list[TaskItem], out_dir: Path) -> None:
+    def export_items(self, items: list[TaskItem], out_dir: Path) -> None:
         base = self._ensure_export_dir(out_dir)
         headers = redact_headers(self._config.headers)
         self._log_safe(f"export.{self.target}.start", {"items": len(items)})

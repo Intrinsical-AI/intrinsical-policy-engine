@@ -2,7 +2,7 @@
 # Copyright 2024-2026 Pablo P.C.
 """Article to selected action mappings over typed contracts."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from intrinsical_policy_engine.domain.contract_models import ActionDefinition, ArticlesContract
 
@@ -20,9 +20,9 @@ def overlay(
     return {key: value for key, value in result.items() if value}
 
 
-def articles_by_action(article_actions: dict[str, set[str]]) -> dict[str, set[str]]:
+def articles_by_action(article_actions: Mapping[str, Iterable[str] | None]) -> dict[str, set[str]]:
     result: dict[str, set[str]] = {}
     for article, action_ids in article_actions.items():
-        for action_id in action_ids:
-            result.setdefault(action_id, set()).add(article)
+        for action_id in action_ids or ():
+            result.setdefault(action_id, set()).add(str(article))
     return result

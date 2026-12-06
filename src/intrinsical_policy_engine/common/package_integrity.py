@@ -78,6 +78,13 @@ def scan_payload(root: Path) -> dict[str, str]:
     return {rel: hash_file(root / rel) for rel in payload_paths(root)}
 
 
+def verify_empty_directories(root: Path, names: list[str]) -> None:
+    for name in names:
+        path = root / name
+        if path.is_symlink() or not path.is_dir() or any(path.iterdir()):
+            raise PackageIntegrityError(f"Expected an empty export directory: {name}")
+
+
 def parse_checksums(content: bytes) -> dict[str, str]:
     try:
         text = content.decode("utf-8")

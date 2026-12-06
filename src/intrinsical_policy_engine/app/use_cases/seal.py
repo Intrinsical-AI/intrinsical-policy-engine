@@ -25,8 +25,10 @@ from intrinsical_policy_engine.common.package_integrity import (
     open_regular,
     read_regular,
     scan_payload,
+    verify_empty_directories,
     verify_payload,
 )
+from intrinsical_policy_engine.domain.output_inventory import require_authored_path
 from intrinsical_policy_engine.domain.ports import QualityPort
 from intrinsical_policy_engine.domain.services.evidence_requirements import (
     missing_evidence_requirements,
@@ -116,7 +118,26 @@ def _evidence_consistency(metadata: dict[str, Any], names: set[str]) -> list[str
     return list(dict.fromkeys(errors))
 
 
-def _snapshot(export_dir: Path, expected: dict[str, str], quality_engine: QualityPort) -> SealInput:
+def _empty_directories(summary: dict[str, Any]) -> list[str]:
+    context = summary.get("export_context", {})
+    if not isinstance(context, dict):
+        raise PackageIntegrityError("Invalid export context in assessment summary")
+    names = context.get("empty_directories", [])
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise PackageIntegrityError("Invalid empty_directories in assessment summary")
+    if len(set(names)) != len(names):
+        raise PackageIntegrityError("Duplicate empty directory in assessment summary")
+    for name in names:
+        try:
+            require_authored_path(name)
+        except ValueError as exc:
+            raise PackageIntegrityError(f"Invalid empty directory: {name!r}") from exc
+    return names
+
+
+def _snapshot(
+    export_dir: Path, expected: dict[str, str], quality_engine: QualityPort
+) -> tuple[SealInput, list[str]]:
     actual = scan_payload(export_dir)
     issues = []
     metadata: dict[str, Any] = {}
@@ -138,12 +159,15 @@ def _snapshot(export_dir: Path, expected: dict[str, str], quality_engine: Qualit
     validate_snapshot_metadata(
         metadata.get("_metadata/summary.json"), metadata.get("_metadata/trace.json")
     )
-    return SealInput(
+    empty_dirs = _empty_directories(metadata["_metadata/summary.json"])
+    verify_empty_directories(export_dir, empty_dirs)
+    snapshot = SealInput(
         existing_checksums=expected,
         files=tuple(SealFileSnapshot(rel, digest) for rel, digest in actual.items()),
         quality_issues=tuple(issues),
         evidence_errors=tuple(_evidence_consistency(metadata, evidence_names)),
     )
+    return snapshot, empty_dirs
 
 
 def _failed(message: str, result: SealResult | None = None) -> SealResult:
@@ -171,9 +195,12 @@ def _prepare_zip(
     expected: dict[str, str],
     baseline: bytes,
     signature: bytes | None,
+    empty_dirs: list[str],
 ) -> None:
     """Copy and hash the same stream, rejecting bytes that differ from baseline."""
     with zipfile.ZipFile(prepared, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for directory in empty_dirs:
+            archive.mkdir(directory)
         for rel, expected_hash in expected.items():
             digest = hashlib.sha256()
             with open_regular(root / rel) as source, archive.open(rel, "w") as output:
@@ -219,7 +246,8 @@ def seal_and_package(
 
         with acquire_lock(output_lock_path(root)):
             baseline, expected = load_checksums(root)
-            result = seal_export(_snapshot(root, expected, QualityEngine()), strict=strict)
+            snapshot, empty_dirs = _snapshot(root, expected, QualityEngine())
+            result = seal_export(snapshot, strict=strict)
             if not result.success:
                 return result
             signature_path = root / SIGNATURE_NAME
@@ -254,9 +282,12 @@ def seal_and_package(
                     descriptor, name = tempfile.mkstemp(prefix=".ipe-zip-", dir=zip_target.parent)
                     os.close(descriptor)
                     prepared_zip = Path(name)
-                    _prepare_zip(root, prepared_zip, expected, baseline, signature_bytes)
+                    _prepare_zip(
+                        root, prepared_zip, expected, baseline, signature_bytes, empty_dirs
+                    )
 
                 verify_payload(root, expected)
+                verify_empty_directories(root, empty_dirs)
                 _check_source_controls(root, baseline, old_signature)
                 if old_signature is None and signature_bytes is not None:
                     with staged_signature.open("rb") as stream:

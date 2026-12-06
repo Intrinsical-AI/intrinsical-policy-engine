@@ -20,6 +20,10 @@ For delivery coverage, use `trace_back_to.actions` for action IDs and
 `trace_back_to.articles` for article IDs. Evidence file paths belong in action
 `evidence` or `evidence_map`; they are not article references.
 
+`AMBIGUOUS-EVIDENCE-KEY` identifies an evidence mapping whose key names both
+an action and an article. The diagnostic gives the catalog locations of both
+definitions. Give one a distinct ID and update its references.
+
 ## Rule does not fire
 
 Inspect `_metadata/trace.json` and compare the completed flag set with the
@@ -51,6 +55,10 @@ write under `_metadata`, `evidence`, `exports`, or `backlogs`, or claim the root
 checksum/signature files, `evidence.zip`, or `compliance.ics`. Lint catches
 reserved paths and unconditional collisions; export checks the complete selected
 inventory before staging.
+
+Backlog split names are files under `backlogs/`. A pair such as `audit` and
+`audit/annual.csv` would require `audit` to be both a file and a directory.
+Choose names such as `audit/summary.csv` and `audit/annual.csv`.
 
 ## Failed evidence check
 

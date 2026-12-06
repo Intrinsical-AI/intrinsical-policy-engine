@@ -34,6 +34,14 @@ def invoke(monkeypatch, *arguments):
         (".json", '{"ownership":"Todos","evidence":"metodología","review":"complete"}', True),
         (".yml", "ownership: Todos\nevidence: metodología\nreview: complete\n", True),
         (".csv", "ownership,evidence\n" + "Todos,metodología\n" * 5, True),
+        (".json", '{"owner":"Todo el equipo revisó el expediente","checks":3,"signed":true}', True),
+        (".csv", "responsable,resultado\n" + "Todo el equipo,revisado\n" * 5, True),
+        (
+            ".md",
+            "## Resultado\n"
+            + "Todo el equipo revisó el expediente y documentó sus conclusiones. " * 12,
+            True,
+        ),
     ],
 )
 def test_structured_evidence_has_matching_ci_and_seal_quality(

@@ -6,7 +6,7 @@ documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and distribution versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [Unreleased] — 3.0.0 candidate, pack format 3
 
 ### Changed
 
@@ -38,6 +38,14 @@ and distribution versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Reject ambiguous action/article keys in `evidence_map` during pack compilation
+  and Python assessment. Each evidence mapping must have one owner.
+- Accept ordinary Spanish prose in evidence and preserve explicit `TODO` markers.
+- Lint included templates with their Jinja scope, validate manifest fragments
+  after merging them, and detect unconditional backlog file/directory conflicts.
+- Preserve declared empty directories in sealed exports. Report date-filter
+  overflow and give CI guidance specific to each failing check.
+- Build API tasks once per export and index article links once per task set.
 - Preserve article labels such as `P1` and `PA` in the Asana CSV instead of
   relabeling them as priorities.
 - Report each missing evidence requirement once, with its action, in the export
@@ -89,7 +97,9 @@ and distribution versions follow [Semantic Versioning](https://semver.org/).
 - Runtime `src` and `scripts` package names. Import `intrinsical_policy_engine`
   and keep development scripts in the checkout.
 
-## [3.0.0] - 2026-10-10
+## Development snapshot of 2026-10-10, pack format 2
+
+This earlier development snapshot also reported engine version `3.0.0`.
 
 ### Changed
 

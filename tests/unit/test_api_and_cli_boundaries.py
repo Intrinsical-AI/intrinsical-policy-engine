@@ -8,11 +8,13 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
 from pydantic import ValidationError
 
+from intrinsical_policy_engine.adapters.export.base.evidence import task_graph
 from intrinsical_policy_engine.adapters.export.base.evidence.task_graph import build_task_items
 from intrinsical_policy_engine.adapters.export.base.models.export_config import ExportSettings
 from intrinsical_policy_engine.app.cli.main import main
@@ -273,6 +275,39 @@ def exported(monkeypatch, inputs, tmp_path):
         == 0
     )
     return output
+
+
+@pytest.mark.parametrize(
+    ("targets", "expected"),
+    [
+        (["filesystem"], 0),
+        (["asana", "jira", "linear", "filesystem"], 1),
+        (["linear"], 1),
+    ],
+)
+def test_offline_destinations_prepare_each_selected_task_once(
+    monkeypatch, inputs, tmp_path, targets, expected
+):
+    pack, answers, config = inputs
+    with patch.object(task_graph, "TaskItem", wraps=task_graph.TaskItem) as create_item:
+        assert (
+            invoke(
+                monkeypatch,
+                "export",
+                "--contracts",
+                pack,
+                "--answers",
+                answers,
+                "--out",
+                tmp_path / "output",
+                "--config",
+                config,
+                "--target",
+                *targets,
+            )
+            == 0
+        )
+    assert create_item.call_count == expected
 
 
 @pytest.mark.parametrize("target", ["asana", "jira", "linear"])

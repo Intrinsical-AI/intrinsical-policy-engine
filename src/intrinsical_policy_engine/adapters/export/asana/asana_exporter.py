@@ -8,7 +8,6 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from intrinsical_policy_engine.adapters.export.base.evidence.task_graph import build_task_items
 from intrinsical_policy_engine.adapters.export.base.export_helpers import (
     build_common_record,
     map_labels_to_ids,
@@ -56,10 +55,9 @@ class AsanaExporter(BaseApiExporter[AsanaExportConfig]):
             uid=item.uid,
         )
 
-    def export(self, plan: dict[str, Any], out_dir: Path) -> None:
+    def export_items(self, items: list[TaskItem], out_dir: Path) -> None:
         """Generate offline requests and the Asana import file."""
-        items = build_task_items(plan)
-        self._export_items(items, out_dir)
+        super().export_items(items, out_dir)
         self._export_csv(items, out_dir)
 
     def _export_csv(self, items: list[TaskItem], out_dir: Path) -> None:

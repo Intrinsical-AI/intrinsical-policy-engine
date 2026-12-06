@@ -11,6 +11,10 @@ Unknown fields are rejected. The manifest is the single owner of the pack
 version; `ContractBundle` has no separate `version`. Use `action.when` for
 selection.
 
+A manifest section can list several YAML files in declaration order. The
+compiler appends lists, merges mappings, and validates the combined section.
+Declare a scalar such as `runtime.semantics.framework_id` in one fragment.
+
 ## Conditions
 
 Every condition is a YAML mapping with exactly one of five operators:
@@ -131,12 +135,20 @@ Filesystem templates always receive `regulatory_warnings` as a list and
 `regulatory_meta is not none` before reading its fields. These fields report
 authored pack metadata, without establishing that its interpretation is correct.
 
+An included template inherits the caller's context by default, including local
+loop variables and `with` bindings. Imports need `with context` to receive
+those values. Lint checks which variables are available at every static call
+site for a shared template.
+
 ## Evidence
 
 For each selected action requiring evidence, required paths combine its direct
 `evidence`, its action entry in `evidence_map`, and the evidence mappings of its
 linked articles. Article links are the union of `Action.articles` and
 `Article.related_actions`; either declaration establishes the link.
+Each key in `evidence_map` must identify exactly one action or article. If both
+catalogs use the same ID, rename one owner and its references before mapping
+evidence to that ID. A shared ID outside the map is permitted.
 
 `--check-ci` validates explicit evidence from `--evidence-dir`. Every required
 path needs a matching ready file, and every collected file must pass its quality

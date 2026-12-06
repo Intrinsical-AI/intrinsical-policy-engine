@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import yaml
@@ -40,7 +41,18 @@ from intrinsical_policy_engine.domain.contract_models import (
 )
 from intrinsical_policy_engine.domain.exceptions import ContractValidationError
 from intrinsical_policy_engine.domain.framework_layout import FrameworkLayout
+from intrinsical_policy_engine.domain.output_inventory import OutputCollisionError, OutputInventory
 from intrinsical_policy_engine.domain.services.contract_validation import Problem, validate_bundle
+
+FieldPath = tuple[str | int, ...]
+
+
+def _field_source(path: FieldPath, origins: dict[FieldPath, str], fallback: str) -> str:
+    while path:
+        if path in origins:
+            return origins[path]
+        path = path[:-1]
+    return fallback
 
 
 @dataclass(frozen=True)
@@ -60,6 +72,33 @@ class CompilationError(ContractValidationError):
 
 
 class YamlContractsAdapter:
+    @classmethod
+    def _load_section(
+        cls,
+        layout: FrameworkLayout,
+        problems: list[Problem],
+        files: tuple[Path, ...],
+        model: type[BaseModel] | None,
+    ) -> dict | BaseModel:
+        result: dict = {}
+        origins: dict[FieldPath, str] = {}
+        previous_problems = len(problems)
+        sources = [file.relative_to(layout.framework_dir).as_posix() for file in files]
+        for source in sources:
+            try:
+                raw = parse_document(layout.source_bytes[source].decode("utf-8"), ".yml")
+                if not isinstance(raw, dict):
+                    raise ValueError("document root must be a mapping")
+                cls._merge(result, raw, source, origins)
+            except (ValueError, yaml.YAMLError) as exc:
+                problems.extend(cls._exception_problems(exc, source))
+        if model is not None and files and len(problems) == previous_problems:
+            try:
+                return model.model_validate(result)
+            except ValidationError as exc:
+                problems.extend(cls._exception_problems(exc, ",".join(sources), origins))
+        return result
+
     def compile(self, path: str) -> CompiledPack:
         root = Path(path).resolve()
         try:
@@ -69,21 +108,7 @@ class YamlContractsAdapter:
             raise CompilationError(manifest_problems) from exc
         problems: list[Problem] = []
 
-        def merged(files: tuple[Path, ...], model: type[BaseModel] | None) -> dict:
-            result: dict = {}
-            for file in files:
-                relative = file.relative_to(root).as_posix()
-                try:
-                    raw = parse_document(layout.source_bytes[relative].decode("utf-8"), ".yml")
-                    if not isinstance(raw, dict):
-                        raise ValueError("document root must be a mapping")
-                    if model is not None:
-                        model.model_validate(raw)
-                    self._merge(result, raw)
-                except (ValueError, yaml.YAMLError) as exc:
-                    problems.extend(self._exception_problems(exc, relative))
-            return result
-
+        merged = partial(self._load_section, layout, problems)
         section_models: dict[str, type[BaseModel]] = {
             "flags": FlagsContract,
             "actions": ActionsContract,
@@ -197,7 +222,9 @@ class YamlContractsAdapter:
         )
 
     @staticmethod
-    def _exception_problems(exc: Exception, source: str) -> list[Problem]:
+    def _exception_problems(
+        exc: Exception, source: str, origins: dict[FieldPath, str] | None = None
+    ) -> list[Problem]:
         if isinstance(exc, yaml.YAMLError):
             return [Problem("CONTRACT-SOURCE", "error", source, safe_yaml_error(exc))]
         if isinstance(exc, ValidationError):
@@ -205,7 +232,7 @@ class YamlContractsAdapter:
                 Problem(
                     "CONTRACT-TYPE",
                     "error",
-                    source,
+                    _field_source(error["loc"], origins or {}, source),
                     error["msg"],
                     field_path=".".join(str(part) for part in error["loc"]),
                 )
@@ -216,16 +243,34 @@ class YamlContractsAdapter:
         return [Problem("CONTRACT-SOURCE", "error", source, str(exc))]
 
     @classmethod
-    def _merge(cls, target: dict, incoming: dict) -> None:
+    def _merge(
+        cls,
+        target: dict,
+        incoming: dict,
+        source: str,
+        origins: dict[FieldPath, str],
+        parent: FieldPath = (),
+    ) -> None:
         for key, value in incoming.items():
+            path = (*parent, key)
             if key not in target:
                 target[key] = value
+                origins[path] = source
             elif isinstance(target[key], list) and isinstance(value, list):
+                offset = len(target[key])
+                for index in range(len(value)):
+                    origins[(*path, offset + index)] = source
                 target[key] = [*target[key], *value]
             elif isinstance(target[key], dict) and isinstance(value, dict):
-                cls._merge(target[key], value)
+                child = dict(target[key])
+                cls._merge(child, value, source, origins, path)
+                target[key] = child
             else:
-                raise ValueError(f"multiple files define scalar field: {key}")
+                previous = _field_source(path, origins, source)
+                field = ".".join(map(str, path))
+                raise ValueError(
+                    f"multiple files define scalar field: {field} ({previous}, {source})"
+                )
 
     @staticmethod
     def _path_problem(
@@ -301,10 +346,21 @@ class YamlContractsAdapter:
         problems: list[Problem] = []
         if backlog is not None:
             split_ids = {split.id for split in backlog.splits}
+            inventory = OutputInventory()
             for split in backlog.splits:
-                problems.extend(
-                    cls._path_problem(layout, split.filename, f"backlog.splits.{split.id}.filename")
-                )
+                where = f"backlog.splits.{split.id}.filename"
+                try:
+                    contained_path(layout.framework_dir, split.filename)
+                    inventory.add_file(split.output_path, f"backlog {split.id}")
+                except (ValueError, OSError) as exc:
+                    code = (
+                        "OUTPUT-COLLISION"
+                        if isinstance(exc, OutputCollisionError)
+                        else "CONTRACT-PATH"
+                    )
+                    problems.append(
+                        Problem(code, "error", cls._problem_sources(where, layout), str(exc), where)
+                    )
             required = {"engineering_backlog": "engineering", "legal_backlog": "governance"}
             for profile in profiles.values():
                 for node in cls._all_nodes(profile.nodes):

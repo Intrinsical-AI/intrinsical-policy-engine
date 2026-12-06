@@ -37,7 +37,7 @@ def _filesystem_outputs(
             inventory.add_file(name, f"core template {template}")
     inventory.add_file("_metadata/actions.json", "action metadata")
     for split in pack.backlog_config.splits:
-        inventory.add_file(f"backlogs/{split.filename}", f"backlog {split.id}")
+        inventory.add_file(split.output_path, f"backlog {split.id}")
     if plan.get("due_hints"):
         inventory.add_file(ICS_FILE, "calendar")
 

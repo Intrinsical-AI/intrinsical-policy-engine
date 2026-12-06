@@ -18,6 +18,10 @@ class BacklogSplitRule(ContractModel):
     keywords: tuple[str, ...] = Field(default=(), strict=False)
     description: str = ""
 
+    @property
+    def output_path(self) -> str:
+        return f"backlogs/{self.filename}"
+
 
 class BacklogConfig(ContractModel):
     splits: tuple[BacklogSplitRule, ...] = Field(default=(), strict=False)

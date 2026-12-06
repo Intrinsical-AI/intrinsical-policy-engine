@@ -13,7 +13,11 @@ from intrinsical_policy_engine.domain.services.duedate_service import resolve_ca
 def add_days(value: str, days: int) -> str:
     if not isinstance(days, int) or isinstance(days, bool):
         raise ValueError("days must be an integer")
-    return (date.fromisoformat(canonical_date(value)) + timedelta(days=days)).isoformat()
+    base = date.fromisoformat(canonical_date(value))
+    try:
+        return (base + timedelta(days=days)).isoformat()
+    except OverflowError as exc:
+        raise ValueError("add_days result is outside the supported years 1 through 9999") from exc
 
 
 def resolve_relative_date(value: str, base_date: str | None = None) -> str:

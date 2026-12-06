@@ -1,5 +1,7 @@
 """Selected output ownership is checked before staging or rendering begins."""
 
+import json
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,6 +13,8 @@ from intrinsical_policy_engine.adapters.contracts.yaml.yaml_contract_adapter imp
 from intrinsical_policy_engine.adapters.export.base.models.export_config import ExportSettings
 from intrinsical_policy_engine.app.evidence import collect_evidence
 from intrinsical_policy_engine.app.export.orchestrator import export_plan
+from intrinsical_policy_engine.app.use_cases.seal import seal_and_package
+from intrinsical_policy_engine.domain.bundles.models import BundleNode
 from intrinsical_policy_engine.domain.conditions import Condition
 from intrinsical_policy_engine.domain.output_inventory import OutputCollisionError, OutputInventory
 from intrinsical_policy_engine.domain.services.assess_service import assess_from_bundle
@@ -105,3 +109,37 @@ def test_optional_regulatory_context_has_a_stable_empty_shape(tmp_path):
     )
     _export(pack, tmp_path / "export")
     assert (tmp_path / "export/00_START_HERE.md").read_text() == "Warnings: 0; present: False"
+
+
+def test_round_trip_declared_empty_directories(tmp_path):
+    compiled = YamlContractsAdapter().compile("frameworks/starter")
+    profile = next(iter(compiled.bundle_profiles.values()))
+    attachments = BundleNode(id="attachments", kind="dir", name="files/adjuntos")
+    inactive = BundleNode(
+        id="inactive", kind="dir", name="unused", when=Condition.model_validate({"any": []})
+    )
+    nodes = (*profile.nodes, attachments, inactive)
+    compiled = replace(
+        compiled, bundle_profiles={profile.id: profile.model_copy(update={"nodes": nodes})}
+    )
+    root = tmp_path / "export"
+    _export(compiled, root)
+    summary = json.loads((root / "_metadata/summary.json").read_text())
+    assert summary["export_context"]["empty_directories"] == ["files/adjuntos"]
+    archive = tmp_path / "export.zip"
+    assert seal_and_package(root, output_zip=archive, sign=False).success
+    with zipfile.ZipFile(archive) as sealed:
+        assert [entry.filename for entry in sealed.infolist() if entry.is_dir()] == [
+            "files/adjuntos/"
+        ]
+        sealed.extractall(tmp_path / "unpacked")
+    assert (tmp_path / "unpacked/files/adjuntos").is_dir()
+    assert seal_and_package(tmp_path / "unpacked", sign=False).success
+
+    added = root / "files/adjuntos/extra"
+    added.mkdir()
+    assert not seal_and_package(root, sign=False).success
+    added.rmdir()
+    (root / "files/adjuntos").rmdir()
+    result = seal_and_package(root, sign=False)
+    assert not result.success and "files/adjuntos" in result.errors[0]

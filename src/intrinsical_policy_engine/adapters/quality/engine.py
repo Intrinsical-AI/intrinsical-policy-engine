@@ -33,15 +33,20 @@ class QualityConfig:
     placeholder_markers: tuple[str, ...] = ("TODO", "LOREM", "[FILL:", "[REQUIRED:")
 
 
+def _placeholder_pattern(marker: str) -> re.Pattern[str]:
+    if marker == "TODO":
+        # A bare uppercase marker, a standalone line, or an explicit task prefix.
+        # Ordinary Spanish phrases such as "Todo el equipo" are evidence content.
+        return re.compile(r"\bTODO\b|(?im:^\s*todo\s*$|\btodo[ \t]*:)")
+    pattern = rf"\b{re.escape(marker)}\b" if marker.isidentifier() else re.escape(marker)
+    return re.compile(pattern, re.IGNORECASE)
+
+
 class QualityEngine:
     def __init__(self, cfg: QualityConfig | None = None) -> None:
         self.cfg = cfg or QualityConfig()
         self._placeholder_patterns = tuple(
-            re.compile(
-                rf"\b{re.escape(marker)}\b" if marker.isidentifier() else re.escape(marker),
-                re.IGNORECASE,
-            )
-            for marker in self.cfg.placeholder_markers
+            _placeholder_pattern(marker) for marker in self.cfg.placeholder_markers
         )
 
     def _has_placeholder(self, value: object) -> bool:

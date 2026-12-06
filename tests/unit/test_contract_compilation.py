@@ -114,6 +114,32 @@ def test_engine_requirement_is_enforced(pack):
         YamlContractsAdapter().compile(str(pack))
 
 
+def test_semantics_fragments_validate_after_merge_with_source_diagnostics(pack):
+    adapter = YamlContractsAdapter()
+    before = adapter.compile(str(pack)).bundle.runtime.semantics
+    change(pack, "runtime/semantics.yml", lambda d: d.pop("roles"))
+    second = "runtime/roles.yml"
+    (pack / second).write_text(yaml.safe_dump({"roles": list(before.roles)}))
+    change(pack, "manifest.yml", lambda d: d["runtime"]["semantics"].append(second))
+    assert adapter.compile(str(pack)).bundle.runtime.semantics == before
+
+    (pack / second).write_text("roles: [123]\n")
+    (problem,) = adapter.validate_detailed(str(pack))
+    assert (problem.source, problem.field_path) == (second, "roles.0")
+    (pack / second).write_text("framework_id: starter\n")
+    (problem,) = adapter.validate_detailed(str(pack))
+    assert second == problem.source
+    assert "runtime/semantics.yml" in problem.msg and "framework_id" in problem.msg
+
+
+def test_type_error_in_appended_list_reports_contributing_fragment(pack):
+    second = "runtime/more-roles.yml"
+    (pack / second).write_text("roles: [123]\n")
+    change(pack, "manifest.yml", lambda d: d["runtime"]["semantics"].append(second))
+    (problem,) = YamlContractsAdapter().validate_detailed(str(pack))
+    assert (problem.source, problem.field_path) == (second, "roles.1")
+
+
 def test_yaml_and_quoted_dates_have_the_same_canonical_model():
     assert CalendarContract.model_validate(
         {"calendar": {"x": date(2024, 2, 29)}}
@@ -422,6 +448,78 @@ def test_optional_and_fallback_template_references_preserve_jinja_semantics(pack
     (source.parent / "fallback.md").write_text("Static fallback")
     compiled = YamlContractsAdapter().compile(str(pack))
     assert compiled.problems == ()
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        "{% for action in actions_meta %}{% include 'partial.j2' %}{% endfor %}",
+        "{% with action = 'review' %}{% include 'partial.j2' %}{% endwith %}",
+        "{% macro detail(action) %}{% include 'partial.j2' %}{% endmacro %}{{ detail('review') }}",
+        "{% set action = 'review' %}{% import 'partial.j2' as partial with context %}",
+        "{% set first, action = 'one', 'review' %}{% include 'partial.j2' %}",
+        "{% macro detail() %}{% include 'partial.j2' %}{% endmacro %}"
+        "{% set action = 'review' %}{{ detail() }}",
+    ],
+)
+def test_template_partials_inherit_lexical_and_transitive_context(pack, parent):
+    (pack / "render/artifacts/core/00_START_HERE.md.j2").write_text(parent)
+    (pack / "render/partial.j2").write_text("{% include 'detail.j2' %}")
+    (pack / "render/detail.j2").write_text("{{ action }}")
+    assert YamlContractsAdapter().compile(str(pack)).problems == ()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "{% include 'partial.j2' %}",
+        "{% for action in actions_meta %}{% include 'partial.j2' without context %}{% endfor %}",
+        "{% for action in actions_meta %}{% import 'partial.j2' as partial %}{% endfor %}",
+    ],
+)
+def test_template_local_must_be_available_at_each_call_site(pack, other):
+    template = pack / "render/artifacts/core/00_START_HERE.md.j2"
+    template.write_text(
+        "{% for action in actions_meta %}{% include 'partial.j2' %}{% endfor %}" + other
+    )
+    (pack / "render/partial.j2").write_text("{{ action }}")
+    (problem,) = YamlContractsAdapter().validate_detailed(str(pack))
+    assert (problem.code, problem.source) == ("TPL_UNDEFINED_ROOT", "render/partial.j2")
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        "{% include 'partial.j2' %}{% set action = 'review' %}",
+        "{% for item in actions_meta %}{% include 'partial.j2' %}"
+        "{% set action = item %}{% endfor %}",
+        "{% include 'partial.j2' %}{% import 'helpers.j2' as action %}",
+    ],
+)
+def test_template_local_assigned_after_include_is_unavailable(pack, parent):
+    (pack / "render/artifacts/core/00_START_HERE.md.j2").write_text(parent)
+    (pack / "render/partial.j2").write_text("{{ action }}")
+    (pack / "render/helpers.j2").write_text("{% macro title() %}review{% endmacro %}")
+    (problem,) = YamlContractsAdapter().validate_detailed(str(pack))
+    assert (problem.code, problem.source) == ("TPL_UNDEFINED_ROOT", "render/partial.j2")
+
+
+@pytest.mark.parametrize("filenames", [("audit", "audit/year.csv"), ("audit/year.csv", "audit")])
+def test_backlog_file_directory_collision_fails_during_lint(pack, filenames):
+    name = "render/config/backlog_config.yml"
+    change(
+        pack,
+        name,
+        lambda d: d.update(
+            splits=[
+                {"id": "review", "filename": filenames[0]},
+                {"id": "annual", "filename": filenames[1]},
+            ]
+        ),
+    )
+    (problem,) = YamlContractsAdapter().validate_detailed(str(pack))
+    assert (problem.code, problem.source) == ("OUTPUT-COLLISION", name)
+    assert "backlogs/audit" in problem.msg
 
 
 def test_unrelated_binary_assets_remain_valid_and_captured(pack):
